@@ -525,7 +525,7 @@ test('persistent chat restores the same thread read-only and starts runs only fo
   assert.doesNotMatch(source, /api[_-]?key|OPENAI_API_KEY|window\.lingxi|innerHTML/i);
 });
 
-test('a refreshed chat reconnects a saved run by task identity and preserves RUN_ERROR drafts', async () => {
+async function bootPersistentChat(context, window = {addEventListener() {}}) {
   const base = new URL('../../plugins/local-app-builder/assets/examples/attachment-chat-skill/', import.meta.url);
   const original = await readFile(new URL('app.mjs', base), 'utf8');
   const source = original.replace(/\nvoid boot\(\)\.catch\(\(failure\) => setStatus\(failure\.message\)\);\s*$/, '');
@@ -560,6 +560,16 @@ test('a refreshed chat reconnects a saved run by task identity and preserves RUN
     createElement(tag) { return new Element(tag); },
     addEventListener() {},
   };
+  const localStorage = {getItem() { return 'chat-1'; }, setItem() {}, removeItem() {}};
+  const Option = class { constructor(label, value) { this.label = label; this.value = value; } };
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const runFixture = new AsyncFunction('globalThis', 'document', 'window', 'localStorage', 'File', 'confirm', 'setInterval', 'Option',
+    `${source}\nawait boot();\nreturn {sendTurn, pending: () => pendingDraft, setPending: (draft) => { pendingDraft = draft; }};`);
+  const fixture = await runFixture(context, document, window, localStorage, class File {}, () => false, () => 0, Option);
+  return {fixture, elements};
+}
+
+test('a refreshed chat reconnects a saved run by task identity and preserves RUN_ERROR drafts', async () => {
   const historyMessage = {id: 'message-1', role: 'user', content: [{type: 'text', text: 'Keep this exact request'}]};
   const calls = {createdClients: [], connects: [], starts: 0, taskLookups: [], chatLists: []};
   const window = new FakeWindow();
@@ -614,12 +624,7 @@ test('a refreshed chat reconnects a saved run by task identity and preserves RUN
     },
   };
   const context = {localApp};
-  const localStorage = {getItem() { return 'chat-1'; }, setItem() {}, removeItem() {}};
-  const Option = class { constructor(label, value) { this.label = label; this.value = value; } };
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const runFixture = new AsyncFunction('globalThis', 'document', 'window', 'localStorage', 'File', 'confirm', 'setInterval', 'Option',
-    `${source}\nawait boot();\nreturn {sendTurn, pending: () => pendingDraft, setPending: (draft) => { pendingDraft = draft; }};`);
-  const fixture = await runFixture(context, document, window, localStorage, class File {}, () => false, () => 0, Option);
+  const {fixture, elements} = await bootPersistentChat(context, window);
   const draft = {chatId: 'chat-1', runId: 'run-1', messageId: 'message-1', prompt: 'Keep this exact request', files: [], skills: []};
   fixture.setPending(draft);
 
@@ -654,40 +659,6 @@ test('a refreshed chat reconnects a saved run by task identity and preserves RUN
 });
 
 test('persistent Chat sends only each new user Message and selects Skills independently per run', async () => {
-  const base = new URL('../../plugins/local-app-builder/assets/examples/attachment-chat-skill/', import.meta.url);
-  const original = await readFile(new URL('app.mjs', base), 'utf8');
-  const source = original.replace(/\nvoid boot\(\)\.catch\(\(failure\) => setStatus\(failure\.message\)\);\s*$/, '');
-  assert.notEqual(source, original, 'test harness should replace the browser boot call');
-
-  class Element {
-    constructor(id = '') {
-      this.id = id;
-      this.value = '';
-      this.checked = false;
-      this.hidden = false;
-      this.disabled = false;
-      this.textContent = '';
-      this.children = [];
-      this.dataset = {};
-      this.listeners = new Map();
-    }
-    addEventListener(type, listener) { this.listeners.set(type, listener); }
-    replaceChildren(...children) { this.children = children; }
-    append(...children) { this.children.push(...children); }
-    add(child) { this.children.push(child); }
-    click() {}
-  }
-
-  const elements = new Map();
-  const document = {
-    visibilityState: 'visible',
-    getElementById(id) {
-      if (!elements.has(id)) elements.set(id, new Element(id));
-      return elements.get(id);
-    },
-    createElement(tag) { return new Element(tag); },
-    addEventListener() {},
-  };
   const oldFileBytes = Buffer.from('HISTORICAL_FILE_BYTES_MUST_NOT_BE_RESENT').toString('base64');
   let history = [
     {id: 'old-user', role: 'user', content: [
@@ -736,12 +707,7 @@ test('persistent Chat sends only each new user Message and selects Skills indepe
     },
   };
   const context = {localApp, crypto: {randomUUID: (() => { let id = 0; return () => `generated-${++id}`; })()}};
-  const localStorage = {getItem() { return 'chat-1'; }, setItem() {}, removeItem() {}};
-  const Option = class { constructor(label, value) { this.label = label; this.value = value; } };
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const runFixture = new AsyncFunction('globalThis', 'document', 'window', 'localStorage', 'File', 'confirm', 'setInterval', 'Option',
-    `${source}\nawait boot();\nreturn {sendTurn};`);
-  const fixture = await runFixture(context, document, {addEventListener() {}}, localStorage, class File {}, () => false, () => 0, Option);
+  const {fixture, elements} = await bootPersistentChat(context);
   elements.get('prompt').value = 'Review only the new turn.';
   elements.get('use-skill').checked = true;
 
